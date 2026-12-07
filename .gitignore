@@ -1,0 +1,9 @@
+*.o
+*.obj
+*.err
+*.map
+*.exe
+*.EXE
+*.COM
+*.com
+/build/
