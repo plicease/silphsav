@@ -3,6 +3,9 @@
 #                                build/libc16, then build SILPHSAV.COM
 #   make LIBC16_ROOT=../libc16   use a libc16 checkout built with its make
 #   make test                    run the DOS tests under DOSBox-X
+#   make test-8086               run them on DOSBox-X's emulated 8086
+#   make check-8086              check SILPHSAV.COM has 8086 instructions
+#                                only (and test the checker)
 #   make dist                    build the release ZIP in build/
 #   make distcheck               build it and check its layout
 #   make clean                   remove build outputs (keeps build/)
@@ -36,7 +39,7 @@ CFLAGS = -q -zq -zl -zld -x -ms -0 -os -s -bt=dos -wx -we \
 DIST     = silphsav-$(VERSION)
 DIST_ZIP = build/$(DIST).zip
 DIST_FILES = $(PROG) README.md LICENSE docs/INI-FORMAT.md \
-             docs/SILPHEED-SAVE-FORMAT.md
+             docs/SILPHEED-SAVE-FORMAT.md docs/TESTING.md
 
 $(PROG): $(OBJS) $(LIBC16) $(TOOLS_ENV)
 	$(WATCOM_ENV) && wlink option quiet, nodefaultlibs, map=silphsav.map \
@@ -68,6 +71,16 @@ $(TOOLS_ENV): $(LIBC16)
 test: $(PROG) tests/ERR2OUT.EXE
 	sh tests/run.sh $(CURDIR)/$(PROG)
 
+# The same tests with DOSBox-X emulating an 8086 (docs/TESTING.md).
+test-8086: $(PROG) tests/ERR2OUT.EXE
+	CPUTYPE=8086 sh tests/run.sh $(CURDIR)/$(PROG)
+
+# Every instruction of every module linked into SILPHSAV.COM, from its
+# map, must be an 8086 one; then the checker's own tests.
+check-8086: $(PROG)
+	$(WATCOM_ENV) && sh scripts/check-8086 silphsav.map \
+	  && sh tests/check-8086.sh
+
 # The release ZIP: SILPHSAV.COM and its documentation in one directory,
 # keeping their paths (docs/ stays docs/, so README.md's links work).
 # The times of every file and directory are fixed and entries sorted, so
@@ -92,4 +105,4 @@ clean:
 distclean: clean
 	rm -rf build
 
-.PHONY: test dist distcheck clean distclean
+.PHONY: test test-8086 check-8086 dist distcheck clean distclean

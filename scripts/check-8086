@@ -1,0 +1,128 @@
+#!/bin/sh
+#
+# check-8086 - reject an executable whose code needs more than an 8086
+#
+# Usage: scripts/check-8086 MAP
+#
+# MAP is the wlink map of the executable (silphsav.map). Every module it
+# names is checked: an object file as it is, a library member after
+# extracting it from its library with wlib. Each is disassembled with
+# Open Watcom's wdis (from $WATCOM), and every instruction checked
+# against the 8086/8088 instruction set:
+#
+# - the mnemonic must be an 8086 one (no 80186 push immediate, pusha,
+#   enter, leave, bound, ins/outs, imul with an immediate; nothing of
+#   the 286 or later);
+# - push must not take an immediate;
+# - shifts and rotates must count by 1 or cl;
+# - imul takes one operand;
+# - no operand may name a 32-bit, control, debug or test register, or FS
+#   or GS.
+#
+# Each offending instruction is printed with its module, and the exit
+# status is 1 if there are any (2 on a usage or tool error). This is
+# the rule libc16 applies to its own members (its scripts/check-8086),
+# applied here to everything linked into the program, libc16's members
+# included. Running under DOSBox-X does not show this: its default CPU
+# runs 386 and later instructions.
+
+set -u
+
+[ $# -eq 1 ] || { echo "usage: $0 MAP" >&2; exit 2; }
+map=$1
+[ -f "$map" ] || { echo "$0: $map not found" >&2; exit 2; }
+: "${WATCOM:?WATCOM is not set (source build/tools.env)}"
+wdis=$WATCOM/binl64/wdis
+wlib=$WATCOM/binl64/wlib
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-8086.XXXXXX") || exit 2
+trap 'rm -rf "$work"' EXIT
+
+# Module: OBJECT(OBJECT)  or  Module: LIBRARY(MEMBER-SOURCE)
+sed -n 's/^Module: \(.*\)(\(.*\))$/\1 \2/p' "$map" > "$work/modules"
+[ -s "$work/modules" ] || { echo "$0: no modules in $map" >&2; exit 2; }
+
+n=0
+bad=0
+while read -r file member; do
+    if [ "$file" = "$member" ]; then
+        obj=$file
+        name=$file
+    else
+        # wlib -x names each member after its source file's base name
+        lib=$file
+        dir=$work/$(echo "$lib" | tr / _)
+        if [ ! -d "$dir" ]; then
+            mkdir "$dir" &&
+            case $lib in
+            /*) abs=$lib ;;
+            *)  abs=$PWD/$lib ;;
+            esac
+            (cd "$dir" && "$wlib" -q -x "$abs" >/dev/null) || exit 2
+        fi
+        base=${member##*/}
+        obj=$dir/${base%.*}.o
+        name="$lib($member)"
+    fi
+    [ -f "$obj" ] || { echo "$0: $name: object not found" >&2; exit 2; }
+    "$wdis" -a "$obj" > "$work/dis" || { echo "$0: wdis failed on $name" >&2; exit 2; }
+    n=$((n + 1))
+    awk -v name="$name" '
+        BEGIN {
+            split("aaa aad aam aas adc add and call cbw clc cld cli cmc " \
+                  "cmp cmpsb cmpsw cwd daa das dec div hlt idiv imul in " \
+                  "inc int into iret ja jae jb jbe jcxz je jg jge jl jle " \
+                  "jmp jne jno jnp jns jo jp js lahf lds lea les lodsb " \
+                  "lodsw loop loope loopne mov movsb movsw mul neg nop " \
+                  "not or out pop popf push pushf rcl rcr ret retf rol " \
+                  "ror sahf sar sbb scasb scasw shl shr stc std sti " \
+                  "stosb stosw sub test wait xchg xlat xlatb xor", m, " ")
+            for (i in m) ok[m[i]] = 1
+            split("rep repe repne repz repnz lock", p, " ")
+            for (i in p) prefix[p[i]] = 1
+            bad = 0
+        }
+        # Instructions are indented by one tab and lowercase; directives,
+        # labels and data are not.
+        /^\t[a-z]/ {
+            insn = substr($0, 2)
+            t = index(insn, "\t")
+            if (t) {
+                mnem = substr(insn, 1, t - 1)
+                ops = substr(insn, t + 1)
+                sub(/^\t+/, "", ops)
+            } else {
+                mnem = insn
+                ops = ""
+            }
+            nw = split(mnem, w, " ")
+            k = 1
+            while (k < nw && (w[k] in prefix))
+                k++
+            mnem = w[k]
+            nops = split(ops, o, ",")
+            why = ""
+            if (!(mnem in ok))
+                why = "not an 8086 instruction"
+            else if (ops ~ /(^|[^a-z0-9_])(e[abcd]x|e[sd]i|e[sb]p|[fg]s|cr[0-9]|dr[0-9]|tr[0-9])([^a-z0-9_]|$)/)
+                why = "register not on the 8086"
+            else if (mnem == "push" && ops !~ /^([abcd]x|[sb]p|[sd]i|[cdes]s)$/ && ops !~ /\[|ptr/)
+                why = "immediate push"
+            else if (mnem ~ /^(rcl|rcr|rol|ror|sar|shl|shr)$/ && nops == 2 && o[2] !~ /^(1|cl)$/)
+                why = "shift count other than 1 or cl"
+            else if (mnem == "imul" && nops > 1)
+                why = "multi-operand imul"
+            if (why != "") {
+                print name ": " insn " (" why ")"
+                bad = 1
+            }
+        }
+        END { exit bad }
+    ' "$work/dis" || bad=1
+done < "$work/modules"
+
+if [ "$bad" -ne 0 ]; then
+    echo "$0: $map: instructions that need more than an 8086" >&2
+    exit 1
+fi
+echo "$n modules: 8086 instructions only"

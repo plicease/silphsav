@@ -55,17 +55,19 @@ jobs:
       # make fetches the pinned libc16 release (scripts/fetch-libc16) and
       # the Open Watcom snapshot it names.
 
-      - name: Install DOSBox-X
+      - name: Install DOSBox-X, mtools and zip
         if: steps.plan.outputs.action == 'publish'
         run: |
           sudo apt-get update
-          sudo apt-get install -y dosbox-x zip
+          sudo apt-get install -y dosbox-x mtools zip
 
       - name: Build, test and package
         if: steps.plan.outputs.action == 'publish'
         run: |
           make
           make test
+          make check-8086
+          make test-8086
           make distcheck
 
       - name: Publish
