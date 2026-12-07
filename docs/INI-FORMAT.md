@@ -1,7 +1,8 @@
 # silphsav INI format, version 1
 
 `silphsav -d` turns a Silpheed (DOS v2.2) save file into this text so
-that it can be read and edited. [`SILPHEED-SAVE-FORMAT.md`](SILPHEED-SAVE-FORMAT.md)
+that it can be read and edited, and `silphsav -e` turns the text back
+into a save file. [`SILPHEED-SAVE-FORMAT.md`](SILPHEED-SAVE-FORMAT.md)
 is the authority for the save file itself; this document only says how
 its 26 decoded bytes are written as text.
 
@@ -91,6 +92,44 @@ Bytes 11-16 hold one decimal digit each, ones digit first: byte 11 is
 the ones and byte 16 the hundred-thousands. The INI gives the number
 they make, 0-999999. The game may show the score with fixed trailing
 zeros [inferred].
+
+## Reading
+
+`silphsav -e` reads the text more loosely than `-d` writes it, so that
+an INI edited by hand, on DOS or elsewhere, still encodes:
+
+- **Line ends:** CR LF or LF; the last line need not end. A `^Z` (1Ah)
+  ends the text, as in a DOS text file; anything after it is ignored. A
+  CR anywhere but before an LF is an error.
+- **Characters:** printable ASCII and tab only; any other byte is an
+  error, as is a line longer than 255 characters. The whole text may be
+  at most 8192 bytes.
+- **Blanks and comments:** spaces and tabs around keys, `=`, values and
+  section names are ignored, as are blank lines. A line whose first
+  non-blank character is `;` or `#` is a comment, and a value may be
+  followed by blanks and a comment.
+- **Section:** exactly one `[save]` section (any case). Keys must come
+  after it; any other section is an error.
+- **Keys:** any case, in any order. Every key in the table above is
+  required, once; a missing, repeated or unknown key is an error.
+- **Values:** a decimal number (leading zeros allowed) or `0x` / `0X`
+  followed by hex digits (any case). No sign, no other bases, nothing
+  else on the line but a comment. Each must be in its key's range:
+  0-255 for a byte, 0-999999 for `score`, 0-6 for `shield`.
+- **`format`:** must be 1. Any other version is reported as unsupported,
+  rather than the errors that a newer format's keys would cause.
+- **`stored_stage`:** any byte, 0-255. A value outside the documented
+  1-21 is written as given, with a warning on standard error; the game
+  may not handle it.
+
+The whole text is read and checked before the output is opened, so an
+invalid INI never creates or truncates the output. Errors name the line
+they are on.
+
+Then silphsav builds the 26 decoded bytes from the keys, setting bytes 4
+and 20 to `stored_stage` and splitting `score` into its six digits,
+encodes them with the format spec's cipher, decodes the result again to
+check it, and writes exactly 26 bytes in binary mode.
 
 ## Example
 

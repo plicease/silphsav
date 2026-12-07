@@ -6,6 +6,7 @@
  * docs/SILPHEED-SAVE-FORMAT.md and the INI form in docs/INI-FORMAT.md.
  *
  *   silphsav -d [INPUT [OUTPUT]]    save file -> INI text
+ *   silphsav -e [INPUT [OUTPUT]]    INI text -> save file
  *
  * An omitted operand, or "-", is standard input or output. The whole
  * input is read and checked before OUTPUT is opened, so a bad input
@@ -22,6 +23,8 @@
 
 #include <libc16.h>
 
+#include <libc16.h>
+
 #include "save.h"
 
 #ifndef VERSION
@@ -29,6 +32,7 @@
 #endif
 
 #define INI_MAX   3072      /* the largest INI text written */
+#define INI_IN_MAX 8192     /* the largest INI text read */
 
 static const char *progname = "silphsav";
 
@@ -70,9 +74,11 @@ static void usage(FILE *fp)
 {
     fputs(
         "Usage: silphsav -d [INPUT [OUTPUT]]\n"
+        "  or:  silphsav -e [INPUT [OUTPUT]]\n"
         "Decode and encode Silpheed (Sierra, 1989, DOS v2.2) save files.\n"
         "\n"
         "  -d             decode the 26-byte save file INPUT to INI text\n"
+        "  -e             encode the INI text INPUT to a 26-byte save file\n"
         "  -h, --help     display this help and exit\n"
         "      --version  output version information and exit\n"
         "\n"
@@ -126,12 +132,16 @@ static int same_file(const char *a, const char *b)
 }
 
 /*
- * Reads PATH (null: standard input, in binary mode) into BUF, which
- * holds SIZE bytes. Returns the number of bytes read, SIZE + 1 if
- * there were more than SIZE, or -1 after writing a message.
+ * Reads PATH (null: standard input) into BUF, which holds SIZE bytes.
+ * Standard input is read in binary mode, unless TEXT_CONSOLE is set and
+ * it is the console, which is left in text mode for typing. Returns the
+ * number of bytes read, SIZE + 1 if there were more than SIZE, or -1
+ * after writing a message.
  */
-static long read_input(const char *path, unsigned char *buf, unsigned size)
+static long read_input(const char *path, void *buffer, unsigned size,
+                       int text_console)
 {
+    unsigned char *buf = buffer;
     FILE *fp;
     unsigned n = 0;
     unsigned char extra;
@@ -145,7 +155,8 @@ static long read_input(const char *path, unsigned char *buf, unsigned size)
         }
     } else {
         fp = stdin;
-        setmode(fileno(stdin), O_BINARY);
+        if (!(text_console && isatty(fileno(stdin))))
+            setmode(fileno(stdin), O_BINARY);
     }
 
     while (n < size) {
@@ -352,7 +363,7 @@ static int decode(const char *in, const char *out)
         return 1;
     }
 
-    n = read_input(in, cipher, SAVE_SIZE);
+    n = read_input(in, cipher, SAVE_SIZE, 0);
     if (n < 0)
         return 1;
     if (n != SAVE_SIZE) {
@@ -381,6 +392,66 @@ static int decode(const char *in, const char *out)
     return write_output(out, ini, t.len) == 0 ? 0 : 1;
 }
 
+static int encode(const char *in, const char *out)
+{
+    static char ini[INI_IN_MAX];
+    unsigned char plain[SAVE_SIZE], cipher[SAVE_SIZE], check[SAVE_SIZE];
+    char msg[MSG_SIZE], num[12];
+    const char *bad;
+    const char *z;
+    unsigned line;
+    long n;
+
+    if (!out && isatty(fileno(stdout))) {
+        error(0, "refusing to write a binary save file to the console", 0);
+        try_help();
+        return 1;
+    }
+
+    n = read_input(in, ini, sizeof ini, 1);
+    if (n < 0)
+        return 1;
+    if (n > (long)sizeof ini) {
+        error(shown(in, 0), "larger than 8192 bytes; not a silphsav INI", 0);
+        return 1;
+    }
+    z = memchr(ini, 0x1a, (unsigned)n);     /* ^Z ends a DOS text file */
+    if (z)
+        n = z - ini;
+
+    bad = encode_ini(ini, (unsigned)n, plain, &line, msg);
+    if (bad) {
+        fputs(progname, stderr);
+        fputs(": ", stderr);
+        fputs(shown(in, 0), stderr);
+        if (line) {
+            fputs(":", stderr);
+            fputs(libc16_ultoa(line, num, 10), stderr);
+        }
+        fputs(": ", stderr);
+        fputs(bad, stderr);
+        fputs("\n", stderr);
+        return 1;
+    }
+    if (plain[B_STAGE] < STAGE_MIN || plain[B_STAGE] > STAGE_MAX) {
+        fputs(progname, stderr);
+        fputs(": ", stderr);
+        fputs(shown(in, 0), stderr);
+        fputs(": warning: stored_stage ", stderr);
+        fputs(libc16_ultoa(plain[B_STAGE], num, 10), stderr);
+        fputs(" is outside the documented range 1-21\n", stderr);
+    }
+
+    /* Encode, then decode the result again and check it. */
+    save_encrypt(plain, cipher);
+    save_decrypt(cipher, check);
+    if (memcmp(check, plain, SAVE_SIZE) != 0 || save_check(check, msg)) {
+        error(0, "internal error: the encoded save does not decode back", 0);
+        return 1;
+    }
+    return write_output(out, cipher, SAVE_SIZE) == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *ops[2];
@@ -403,8 +474,13 @@ int main(int argc, char **argv)
             } else if (strcmp(a, "--version") == 0) {
                 fputs("silphsav " VERSION "\n", stdout);
                 return 0;
-            } else if (strcmp(a, "-d") == 0) {
-                mode = 'd';
+            } else if (strcmp(a, "-d") == 0 || strcmp(a, "-e") == 0) {
+                if (mode && mode != a[1]) {
+                    error(0, "only one of -d and -e may be given", 0);
+                    try_help();
+                    return 1;
+                }
+                mode = a[1];
             } else {
                 bad_arg("unrecognized option", a);
                 return 1;
@@ -418,7 +494,7 @@ int main(int argc, char **argv)
     }
 
     if (!mode) {
-        error(0, "no operation given (-d)", 0);
+        error(0, "no operation given (-d or -e)", 0);
         try_help();
         return 1;
     }
@@ -430,5 +506,5 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    return decode(in, out);
+    return mode == 'd' ? decode(in, out) : encode(in, out);
 }

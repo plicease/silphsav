@@ -52,9 +52,11 @@ unsigned save_loaded_stage(unsigned stored);
 unsigned long save_score(const unsigned char *p);
 
 /*
- * The size of a buffer for the messages that save_check builds. The
- * longest it can build, for check bytes of three digits each, is 95
- * characters and the NUL (tests/run.sh checks one).
+ * The size of a buffer for the messages that save_check and encode_ini
+ * build. The longest save_check builds, for check bytes of three digits
+ * each, is 95 characters, and the longest encode_ini builds, a
+ * malformed value quoted at its 40-character limit for equip_value_1,
+ * is 126; tests/run.sh checks both.
  */
 #define MSG_SIZE     160
 
@@ -77,5 +79,14 @@ void text_hex(struct text *t, unsigned v);      /* 0xNN */
 
 /* Writes the INI form (docs/INI-FORMAT.md) of the decoded save P to T. */
 void decode_ini(const unsigned char *p, struct text *t);
+
+/*
+ * Parses the INI TEXT, LEN bytes (docs/INI-FORMAT.md, "Reading"), into
+ * the decoded save P, with bytes 4 and 20 set from stored_stage.
+ * Returns NULL, or else a message written into MSG, of MSG_SIZE bytes,
+ * and in *LINE the line it is about (0 for the whole text).
+ */
+const char *encode_ini(const char *text, unsigned len, unsigned char *p,
+                       unsigned *line, char *msg);
 
 #endif
