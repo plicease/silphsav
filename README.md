@@ -9,13 +9,13 @@ The save format is documented in
 editable text form silphsav writes in
 [`docs/INI-FORMAT.md`](docs/INI-FORMAT.md).
 
-**Status:** decoding works (`-d`, M2). Encoding (`-e`, M3) follows, and
-nothing has been released yet (see [Versions and
-releases](#versions-and-releases)).
+**Status:** decoding (`-d`) and encoding (`-e`) work; nothing has been
+released yet (see [Versions and releases](#versions-and-releases)).
 
 ## Usage
 
     silphsav -d [INPUT [OUTPUT]]   decode the save file INPUT to INI text
+    silphsav -e [INPUT [OUTPUT]]   encode the INI text INPUT to a save file
     silphsav --help                show help (also -h, -?)
     silphsav --version             show version
 
@@ -25,15 +25,20 @@ no `OUTPUT`, or when it is `-`, it writes standard output. For example:
     silphsav -d SILPLAST.SAV LAST.INI
     silphsav -d <SILPHIGH.SAV >HIGH.INI
     silphsav -d SILPLAST.SAV | more
+    silphsav -e LAST.INI NEWLAST.SAV
 
-Saves are read in binary mode, so redirected input is read whole even
-when its encoded bytes include `^Z`. A save is not read from the console.
+Saves are read and written in binary mode, so redirected input and
+output are exact even when the encoded bytes include `^Z`, CR or LF. A
+save is not read from, or written to, the console.
 
 silphsav reads and checks the whole input before it opens `OUTPUT`, so
-an invalid save never creates or truncates `OUTPUT`. A save is decoded
+an invalid input never creates or truncates `OUTPUT`. A save is decoded
 only if it is valid: exactly 26 bytes, check bytes equal, score digits
-0-9 and shield 0-6 (`docs/INI-FORMAT.md`, "Valid saves"). `INPUT` and
-`OUTPUT` may not be the same file.
+0-9 and shield 0-6 (`docs/INI-FORMAT.md`, "Valid saves"). An INI is
+encoded only if every key is present once and in range ("Reading");
+bytes 4 and 20 are always set from `stored_stage`, and the encoded save
+is decoded again and checked before it is written. `INPUT` and `OUTPUT`
+may not be the same file.
 
 `OUTPUT` is written whole or not at all. silphsav writes a new file
 beside it, `SILPHnnn.TMP` (the first such name not in use), and only once
@@ -47,8 +52,28 @@ truncates the file before silphsav runs.
 
 The exit code (DOS errorlevel) is 0 on success and 1 on any error: a
 bad option or operand, an unreadable or invalid input, or an output that
-cannot be written. Diagnostics go to standard error, and nothing else
-does; standard output carries only the INI.
+cannot be written. A `stored_stage` outside 1-21 is encoded with a
+warning and exit code 0. Diagnostics and warnings go to standard error,
+and nothing else does; standard output carries only the INI or the save.
+
+### Editing a save safely
+
+Keep a copy of the original, and write the new save to another file
+before replacing the game's:
+
+    copy SILPLAST.SAV SILPLAST.BAK
+    silphsav -d SILPLAST.SAV LAST.INI
+    edit LAST.INI
+    silphsav -e LAST.INI NEWLAST.SAV
+    copy NEWLAST.SAV SILPLAST.SAV
+
+Name `OUTPUT` on the command line rather than redirecting with `>`: the
+shell truncates a `>` destination before silphsav starts, so
+`silphsav -e BAD.INI >SILPLAST.SAV` empties `SILPLAST.SAV` even though
+silphsav then refuses `BAD.INI`. With `OUTPUT` named, silphsav replaces
+it only once the input is known to be good and the new file is written
+whole. Fields marked [inferred] or
+[unknown] are best left at the values of real saves.
 
 ## Building
 
@@ -215,6 +240,7 @@ To set it:
 - `silphsav.c`: the command line and file handling
 - `save.c`, `save.h`: the save record: cipher, field map, validity
 - `decode.c`: writing a decoded save as INI
+- `encode.c`: reading an INI into a decoded save
 - `docs/INI-FORMAT.md`: the INI format
 - `Makefile`: Open Watcom and libc16 build (`make`, `make test`,
   `make dist`, `make distcheck`, `make clean`, `make distclean`)

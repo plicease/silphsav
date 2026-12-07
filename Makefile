@@ -17,7 +17,7 @@
 # README.md, "Deviations from hello16").
 
 PROG = SILPHSAV.COM
-OBJS = silphsav.obj save.obj decode.obj
+OBJS = silphsav.obj save.obj decode.obj encode.obj
 
 LIBC16_ROOT ?= build/libc16
 # A release tree, or a checkout, whose make stages the same layout in
