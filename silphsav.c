@@ -23,8 +23,6 @@
 
 #include <libc16.h>
 
-#include <libc16.h>
-
 #include "save.h"
 
 #ifndef VERSION

@@ -107,7 +107,8 @@ an INI edited by hand, on DOS or elsewhere, still encodes:
 - **Blanks and comments:** spaces and tabs around keys, `=`, values and
   section names are ignored, as are blank lines. A line whose first
   non-blank character is `;` or `#` is a comment, and a value may be
-  followed by blanks and a comment.
+  followed by a comment, with or without blanks before it
+  (`score = 120340;best`).
 - **Section:** exactly one `[save]` section (any case). Keys must come
   after it; any other section is an error.
 - **Keys:** any case, in any order. Every key in the table above is
@@ -115,9 +116,11 @@ an INI edited by hand, on DOS or elsewhere, still encodes:
 - **Values:** a decimal number (leading zeros allowed) or `0x` / `0X`
   followed by hex digits (any case). No sign, no other bases, nothing
   else on the line but a comment. Each must be in its key's range:
-  0-255 for a byte, 0-999999 for `score`, 0-6 for `shield`.
-- **`format`:** must be 1. Any other version is reported as unsupported,
-  rather than the errors that a newer format's keys would cause.
+  0-255 for a byte, 0-999999 for `score`, 0-6 for `shield`. A number
+  too large for 32 bits is out of range, not wrapped.
+- **`format`:** must be 1. Any other version, however large, is reported
+  as unsupported, rather than the errors that a newer format's keys
+  would cause.
 - **`stored_stage`:** any byte, 0-255. A value outside the documented
   1-21 is written as given, with a warning on standard error; the game
   may not handle it.

@@ -205,6 +205,19 @@ ini_set equip_value_1 $(printf '%050d' 0 | tr 0 x) > x_longv.ini
 ini_set weapon_1 256 > x_256.ini
 ini_set weapon_1 0x100 > x_x100.ini
 ini_set score 1000000 > x_score.ini
+# Numbers too large for 32 bits, made larger by trailing zeros: out of
+# range, not wrapped to a value in range (2^32 * 10 and 2^32 * 16 wrap
+# to 0)
+ini_set score 42949672960 > x_ovf10.ini
+ini_set weapon_1 0x1000000000 > x_ovf16.ini
+ini_set weapon_1 99999999999999999999999999990 > x_ovfl.ini
+# Format versions: the largest 32-bit number, and one larger
+ini_set format 4294967295 > x_fmtmax.ini
+ini_set format 42949672960 > x_fmtbig.ini
+ini_set format 0x100000000 > x_fmtbigx.ini
+# Comments right after a value, no blank between
+sed 's/^score = .*/score = 120340;best/; s/^weapon_1 = .*/weapon_1 = 0x3A#hex/; s/^padding = .*/padding = 7;/' "$ini" > e_cmt.ini
+bin $(encode $(set_byte "$VEC_PLAIN" 1 3a 11 00 12 04 13 03 14 00 15 02 16 01 25 07)) > cmt.sav
 ini_set shield 7 > x_shld.ini
 ini_set padding 99999999999999999999 > x_huge.ini
 { ini_set format 2; echo 'new_key = 1'; } > x_fmt2.ini
@@ -462,6 +475,21 @@ silphsav -e e_lf.ini
 call rc 132
 err2out silphsav.com -e x_longv.ini o133.sav >o133.txt
 call rc 133
+rem --- numbers too large for 32 bits; comments right after a value
+err2out silphsav.com -e x_ovf10.ini o134.sav >o134.txt
+call rc 134
+err2out silphsav.com -e x_ovf16.ini o135.sav >o135.txt
+call rc 135
+err2out silphsav.com -e x_ovfl.ini o136.sav >o136.txt
+call rc 136
+err2out silphsav.com -e x_fmtmax.ini o137.sav >o137.txt
+call rc 137
+err2out silphsav.com -e x_fmtbig.ini o138.sav >o138.txt
+call rc 138
+err2out silphsav.com -e x_fmtbigx.ini o139.sav >o139.txt
+call rc 139
+silphsav -e e_cmt.ini o150.sav >o150.txt
+call rc 150
 EOS
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
@@ -884,6 +912,32 @@ rc 132 1
 bad 133 <<EOS
 silphsav: x_longv.ini:$(lineof equip_value_1): malformed value 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...' for 'equip_value_1'; expected a decimal number or 0x and hex digits
 EOS
+
+# numbers too large for 32 bits are out of range, not wrapped
+bad 134 <<EOS
+silphsav: x_ovf10.ini:$(lineof score): value '42949672960' for 'score' is out of range 0-999999
+EOS
+bad 135 <<EOS
+silphsav: x_ovf16.ini:$(lineof weapon_1): value '0x1000000000' for 'weapon_1' is out of range 0-255
+EOS
+bad 136 <<EOS
+silphsav: x_ovfl.ini:$(lineof weapon_1): value '99999999999999999999999999990' for 'weapon_1' is out of range 0-255
+EOS
+# a format version too large is told apart from a representable one
+bad 137 <<EOS
+silphsav: x_fmtmax.ini:$(lineof format): unsupported INI format version 4294967295; silphsav reads format 1
+EOS
+bad 138 <<EOS
+silphsav: x_fmtbig.ini:$(lineof format): unsupported INI format version larger than 4294967295; silphsav reads format 1
+EOS
+bad 139 <<EOS
+silphsav: x_fmtbigx.ini:$(lineof format): unsupported INI format version larger than 4294967295; silphsav reads format 1
+EOS
+
+# a comment right after a value
+rc 150 0
+expect 150 < /dev/null
+same "step 150: comment after a value" O150.SAV cmt.sav
 
 check "no temporary files left" [ -z "$(named . 'silph[0-9]+\.tmp')" ]
 

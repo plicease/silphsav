@@ -11,6 +11,7 @@
 
 #define NUM_OK         0
 #define NUM_MALFORMED  1
+#define NUM_BIG        2      /* more than an unsigned long holds */
 
 static int blank(char c)
 {
@@ -42,8 +43,9 @@ static void cat_quoted(char *msg, const char *s, unsigned n)
 
 /*
  * Parses N bytes at S as a decimal number, or as hex after 0x or 0X,
- * into *V. A number too large for an unsigned long is 0xFFFFFFFF, which
- * every range check rejects.
+ * into *V. Returns NUM_OK, NUM_MALFORMED, or NUM_BIG for a well-formed
+ * number too large for an unsigned long (*V is then not set). Once too
+ * large, a number stays so, whatever digits follow.
  */
 static int parse_num(const char *s, unsigned n, unsigned long *v)
 {
@@ -74,9 +76,7 @@ static int parse_num(const char *s, unsigned n, unsigned long *v)
         else
             *v = *v * base + d;
     }
-    if (big)
-        *v = 0xFFFFFFFFUL;
-    return NUM_OK;
+    return big ? NUM_BIG : NUM_OK;
 }
 
 /* The field whose key is the N bytes at S, case ignored, or -1. */
@@ -117,16 +117,17 @@ static unsigned long field_max(const struct field *f)
 
 /*
  * Parses one line, without its line end: N bytes at S. Returns NULL or a
- * message in MSG.
+ * message in MSG. *FORMAT_BIG is set for a format version too large for
+ * an unsigned long.
  */
 static const char *parse_line(const char *s, unsigned n, int *section,
                               unsigned *seen, unsigned long *val,
-                              unsigned lineno, char *msg)
+                              int *format_big, unsigned lineno, char *msg)
 {
     const char *key, *v;
     unsigned klen, vlen, i;
     unsigned long num;
-    int f;
+    int f, r;
 
     if (n > LINE_MAX_LEN) {
         strcpy(msg, "line longer than 255 characters");
@@ -211,12 +212,15 @@ static const char *parse_line(const char *s, unsigned n, int *section,
     }
     seen[f] = lineno;
 
-    /* The value: one word, then optionally a comment. */
+    /*
+     * The value: one word, then optionally a comment, which may follow
+     * the word directly (a value has no ';' or '#' of its own).
+     */
     v++;
     vlen = n - (unsigned)(v - s);
     while (vlen && blank(*v))
         v++, vlen--;
-    for (i = 0; i < vlen && !blank(v[i]); i++)
+    for (i = 0; i < vlen && !blank(v[i]) && v[i] != ';' && v[i] != '#'; i++)
         ;
     {
         unsigned j = i;
@@ -228,7 +232,8 @@ static const char *parse_line(const char *s, unsigned n, int *section,
     }
     vlen = i;
 
-    if (parse_num(v, vlen, &num) != NUM_OK) {
+    r = parse_num(v, vlen, &num);
+    if (r == NUM_MALFORMED) {
         strcpy(msg, "malformed value ");
         cat_quoted(msg, v, vlen);
         strcat(msg, " for '");
@@ -236,7 +241,11 @@ static const char *parse_line(const char *s, unsigned n, int *section,
         strcat(msg, "'; expected a decimal number or 0x and hex digits");
         return msg;
     }
-    if (num > field_max(&save_fields[f])) {
+    if (r == NUM_BIG && save_fields[f].kind == K_FORMAT) {
+        *format_big = 1;        /* reported as unsupported, later */
+        return 0;
+    }
+    if (r == NUM_BIG || num > field_max(&save_fields[f])) {
         strcpy(msg, "value ");
         cat_quoted(msg, v, vlen);
         strcat(msg, " for '");
@@ -254,7 +263,7 @@ const char *encode_ini(const char *text, unsigned len, unsigned char *p,
 {
     unsigned seen[32];
     unsigned long val[32];
-    int section = 0;
+    int section = 0, format_big = 0;
     unsigned lineno = 0, pos = 0, i;
     int format_field = -1;
     const char *first = 0;
@@ -282,7 +291,8 @@ const char *encode_ini(const char *text, unsigned len, unsigned char *p,
         lineno++;
         if (n && s[n - 1] == '\r')
             n--;
-        bad = parse_line(s, n, &section, seen, val, lineno, msg);
+        bad = parse_line(s, n, &section, seen, val, &format_big, lineno,
+                         msg);
         if (bad && !first) {
             strcpy(first_msg, bad);
             first = first_msg;
@@ -291,9 +301,12 @@ const char *encode_ini(const char *text, unsigned len, unsigned char *p,
     }
 
     if (format_field >= 0 && seen[format_field] &&
-        val[format_field] != INI_FORMAT) {
+        (format_big || val[format_field] != INI_FORMAT)) {
         strcpy(msg, "unsupported INI format version ");
-        cat_num(msg, val[format_field]);
+        if (format_big)
+            strcat(msg, "larger than 4294967295");
+        else
+            cat_num(msg, val[format_field]);
         strcat(msg, "; silphsav reads format 1");
         *line = seen[format_field];
         return msg;
