@@ -2,7 +2,9 @@
 #
 # Test scripts/release's decisions, with stub git and gh that hold the
 # remote's tags and releases in files and log the changes they are asked
-# to make. Nothing touches the network.
+# to make. Nothing touches the network. The gh stub can also list
+# releases as they were before its last change, for a number of lookups
+# ($STUB/lag), as GitHub's list did after v0.01's release was created.
 #
 # Usage: tests/release.sh
 # Needs jq.
@@ -46,15 +48,26 @@ cat > "$work/bin/gh" <<'EOS'
 case "$1 $2" in
     "api "*)
         [ "$(cat "$STUB/api_rc")" = 0 ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
-        cat "$STUB/releases" ;;
+        echo "gh api" >> "$STUB/lookups"
+        left=$(cat "$STUB/lag_left")
+        if [ "$left" -gt 0 ]; then
+            echo $((left - 1)) > "$STUB/lag_left"
+            cat "$STUB/stale"
+        else
+            cat "$STUB/releases"
+        fi ;;
     "release create")
         echo "gh $*" >> "$STUB/calls"
         [ "$(cat "$STUB/create_rc")" = 0 ] || exit 1
+        cp "$STUB/releases" "$STUB/stale"
+        cp "$STUB/lag" "$STUB/lag_left"
         jq --arg t "$3" '. + [{tag_name: $t, draft: false, assets: []}]' \
             "$STUB/releases" > "$STUB/r.tmp" && mv "$STUB/r.tmp" "$STUB/releases" ;;
     "release upload")
         echo "gh release upload $3 $(basename "$4")" >> "$STUB/calls"
         [ "$(cat "$STUB/upload_rc")" = 0 ] || exit 1
+        cp "$STUB/releases" "$STUB/stale"
+        cp "$STUB/lag" "$STUB/lag_left"
         jq --arg t "$3" --arg n "$(basename "$4")" \
             'map(if .tag_name == $t then .assets += [{name: $n, state: "uploaded"}] else . end)' \
             "$STUB/releases" > "$STUB/r.tmp" && mv "$STUB/r.tmp" "$STUB/releases" ;;
@@ -72,7 +85,9 @@ PATH=$work/bin:$PATH
 GITHUB_REPOSITORY=plicease/silphsav
 GITHUB_SHA=$HEAD
 STUB=$work/stub
-export PATH GITHUB_REPOSITORY GITHUB_SHA STUB
+# Look again at once: four more looks after the first
+RELEASE_DELAYS="0 0 0 0"
+export PATH GITHUB_REPOSITORY GITHUB_SHA STUB RELEASE_DELAYS
 
 # reset: no tags, no releases, every call succeeds
 reset() {
@@ -80,8 +95,11 @@ reset() {
     mkdir "$STUB"
     : > "$STUB/tags"
     : > "$STUB/calls"
+    : > "$STUB/lookups"
     echo '[]' > "$STUB/releases"
-    for f in tags_rc api_rc push_rc create_rc upload_rc; do echo 0 > "$STUB/$f"; done
+    for f in tags_rc api_rc push_rc create_rc upload_rc lag lag_left; do
+        echo 0 > "$STUB/$f"
+    done
 }
 
 tag()     { printf '%s\trefs/tags/%s\n' "$2" "$1" >> "$STUB/tags"; }
@@ -260,6 +278,48 @@ expect_ok "then the release is complete" "action=skip"
 reset; echo 1 > "$STUB/api_rc"
 run publish 0.01 $HEAD $ASSETS
 expect_fail "publish with failing lookup" "cannot list the releases"
+
+# The list of releases lags behind a change (v0.01's failure): publish
+# looks again until it shows the change
+reset; echo 2 > "$STUB/lag"
+run publish 0.01 $HEAD $ASSETS
+expect_ok "publish when the list lags" ""
+calls "publish when the list lags" <<EOS
+git push origin $HEAD:refs/tags/v0.01
+gh release create v0.01 --verify-tag --title v0.01 --generate-notes
+gh release upload v0.01 SILPHSAV.COM
+gh release upload v0.01 silphsav-0.01.zip
+EOS
+check_lookups() {
+    if [ "$(wc -l < "$STUB/lookups")" -eq "$2" ]; then ok; else
+        not_ok "$1: $(wc -l < "$STUB/lookups") lookups, expected $2"; fi
+}
+# before; after create: 2 stale, 1 fresh; after the uploads: 2 stale, 1 fresh
+check_lookups "publish when the list lags" 7
+if grep -q "not listed yet; looking again" "$work/err"; then ok; else
+    not_ok "publish when the list lags: no message"; fi
+
+# ...but not for ever: five looks, then it fails, leaving the rest for
+# a rerun
+reset; echo 5 > "$STUB/lag"
+run publish 0.01 $HEAD $ASSETS
+expect_fail "a release never listed" "release v0.01 was not created"
+calls "a release never listed" <<EOS
+git push origin $HEAD:refs/tags/v0.01
+gh release create v0.01 --verify-tag --title v0.01 --generate-notes
+EOS
+check_lookups "a release never listed" 6
+echo 0 > "$STUB/lag"; : > "$STUB/calls"
+run publish 0.01 $HEAD $ASSETS
+expect_ok "a rerun after a release never listed" ""
+calls "a rerun after a release never listed" <<EOS
+gh release upload v0.01 SILPHSAV.COM
+gh release upload v0.01 silphsav-0.01.zip
+EOS
+
+reset; tag v0.01 $HEAD; rel v0.01 false; echo 5 > "$STUB/lag"
+run publish 0.01 $HEAD $ASSETS
+expect_fail "uploads never listed" "still missing after upload: silphsav-0.01.zip"
 
 reset
 run publish 0.00 $HEAD $ASSETS

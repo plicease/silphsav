@@ -30,8 +30,15 @@
 # the script: only a lookup that succeeds and finds nothing counts as
 # missing.
 #
+# GitHub's list of releases can lag behind a change just made: v0.01's
+# release was created, and then not yet listed. So after creating the
+# release, and after uploading, publish looks again a few times, waiting
+# longer each time, before it calls the change missing.
+#
 # Environment: GITHUB_REPOSITORY (OWNER/REPO), GITHUB_SHA (plan), and
-# what gh needs (GH_TOKEN). Needs git with an "origin" remote, gh and jq.
+# what gh needs (GH_TOKEN); RELEASE_DELAYS, the seconds to wait before
+# each look again (default "2 4 8 16 30"). Needs git with an "origin"
+# remote, gh and jq.
 
 set -eu
 
@@ -84,6 +91,36 @@ release_state() {
 # complete), or nothing if there is none.
 asset_state() {
     printf '%s\n' "$1" | awk -v n="$2" 'NR > 1 && $1 == n { print $2 }'
+}
+
+# settle TAG CHECK ARG...: sets info to release_info TAG, and repeats
+# that, after each of $RELEASE_DELAYS, until "CHECK ARG..." succeeds.
+# Fails if it never does. A lookup that fails still dies.
+settle() {
+    settle_tag=$1
+    shift
+    info=$(release_info "$settle_tag")
+    for delay in ${RELEASE_DELAYS:-2 4 8 16 30}; do
+        if "$@"; then
+            return 0
+        fi
+        echo "$settle_tag: not listed yet; looking again in ${delay}s" >&2
+        sleep "$delay"
+        info=$(release_info "$settle_tag")
+    done
+    "$@"
+}
+
+# is_published: whether info shows a published release
+is_published() {
+    [ "$(printf '%s\n' "$info" | sed -n 1p)" = published ]
+}
+
+# all_uploaded ASSET...: whether info shows every ASSET uploaded
+all_uploaded() {
+    is_published || return 1
+    m=$(missing_assets "$info" "$@") || return 1
+    [ -z "$m" ]
 }
 
 # missing_assets INFO ASSET...: the names of the assets not uploaded
@@ -169,9 +206,10 @@ publish() {
         echo "creating release $tag" >&2
         gh release create "$tag" --verify-tag --title "$tag" --generate-notes ||
             die "cannot create release $tag"
-        info=$(release_info "$tag")
-        state=$(release_state "$info")
-        [ "$state" = published ] || die "release $tag was not created"
+        settle "$tag" is_published || {
+            release_state "$info" >/dev/null
+            die "release $tag was not created"
+        }
     fi
 
     missing=$(missing_assets "$info" "$@")
@@ -186,9 +224,11 @@ publish() {
         fi
     done
 
-    info=$(release_info "$tag")
-    missing=$(missing_assets "$info" "$@")
-    [ -z "$missing" ] || die "still missing after upload:" $missing
+    if ! settle "$tag" all_uploaded "$@"; then
+        release_state "$info" >/dev/null
+        missing=$(missing_assets "$info" "$@")
+        die "still missing after upload:" $missing
+    fi
     echo "$tag is released" >&2
 }
 

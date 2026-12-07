@@ -221,7 +221,10 @@ the tag already exists) and `scripts/release publish` adds only what is
 missing: the tag, then the release, then each missing asset. It never
 moves a tag or replaces an uploaded asset. A failed lookup (network,
 authentication, rate limit) fails the run instead of counting as
-"missing".
+"missing". GitHub's list of releases can lag behind a change just made
+(it did for v0.01), so after creating the release and after uploading,
+the script looks again a few times, for up to a minute, before it
+treats the change as missing.
 
 **Recovering from a failed release.** Re-run the failed workflow run
 (Actions, "Re-run failed jobs"), or run the release workflow by hand
