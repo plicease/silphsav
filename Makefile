@@ -17,6 +17,7 @@
 # README.md, "Deviations from hello16").
 
 PROG = SILPHSAV.COM
+OBJS = silphsav.obj save.obj decode.obj
 
 LIBC16_ROOT ?= build/libc16
 # A release tree, or a checkout, whose make stages the same layout in
@@ -34,14 +35,22 @@ CFLAGS = -q -zq -zl -zld -x -ms -0 -os -s -bt=dos -wx -we \
 
 DIST     = silphsav-$(VERSION)
 DIST_ZIP = build/$(DIST).zip
-DIST_FILES = $(PROG) README.md LICENSE docs/SILPHEED-SAVE-FORMAT.md
+DIST_FILES = $(PROG) README.md LICENSE docs/INI-FORMAT.md \
+             docs/SILPHEED-SAVE-FORMAT.md
 
-$(PROG): silphsav.obj $(LIBC16) $(TOOLS_ENV)
+$(PROG): $(OBJS) $(LIBC16) $(TOOLS_ENV)
 	$(WATCOM_ENV) && wlink option quiet, nodefaultlibs, map=silphsav.map \
-	  format dos name $@ file silphsav.obj library $(LIBC16)
+	  format dos name $@ file { $(OBJS) } library $(LIBC16)
 
-silphsav.obj: silphsav.c VERSION $(LIBC16) $(TOOLS_ENV)
-	$(WATCOM_ENV) && $(CC) $(CFLAGS) -fo=$@ silphsav.c
+%.obj: %.c save.h VERSION $(LIBC16) $(TOOLS_ENV)
+	$(WATCOM_ENV) && $(CC) $(CFLAGS) -fo=$@ $<
+
+# A test helper: runs a program with its standard error on standard
+# output, so that tests/run.sh can see diagnostics.
+tests/ERR2OUT.EXE: tests/err2out.c $(LIBC16) $(TOOLS_ENV)
+	$(WATCOM_ENV) && $(CC) $(CFLAGS) -fo=tests/err2out.obj tests/err2out.c \
+	  && wlink option quiet, nodefaultlibs format dos name $@ \
+	     file tests/err2out.obj library $(LIBC16)
 
 # The pinned libc16 release (scripts/fetch-libc16). A LIBC16_ROOT given
 # on the command line must already be built.
@@ -56,7 +65,7 @@ $(TOOLS_ENV): $(LIBC16)
 	watcom=$$(sh $(LIBC16_DIR)/tools/fetch-watcom $(CURDIR)/build/tools) \
 	  && printf 'WATCOM=%s\nexport WATCOM\n' "$$watcom" > $@
 
-test: $(PROG)
+test: $(PROG) tests/ERR2OUT.EXE
 	sh tests/run.sh $(CURDIR)/$(PROG)
 
 # The release ZIP: SILPHSAV.COM and its documentation in one directory,
@@ -77,7 +86,7 @@ distcheck: $(DIST_ZIP)
 	sh tests/dist.sh $(DIST_ZIP) $(PROG)
 
 clean:
-	rm -f *.o *.obj *.err *.map $(PROG)
+	rm -f *.o *.obj *.err *.map $(PROG) tests/*.obj tests/ERR2OUT.EXE
 	rm -rf build/silphsav-*
 
 distclean: clean

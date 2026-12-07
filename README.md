@@ -5,20 +5,40 @@ version 2.2, as a 16-bit DOS utility, `SILPHSAV.COM`, that runs on any
 DOS from an 8086/8088 PC up.
 
 The save format is documented in
-[`docs/SILPHEED-SAVE-FORMAT.md`](docs/SILPHEED-SAVE-FORMAT.md).
+[`docs/SILPHEED-SAVE-FORMAT.md`](docs/SILPHEED-SAVE-FORMAT.md), and the
+editable text form silphsav writes in
+[`docs/INI-FORMAT.md`](docs/INI-FORMAT.md).
 
-**Status:** project bootstrap (M1). Only `--help` and `--version` work so
-far; decoding (`-d`, M2) and encoding (`-e`, M3) follow, and nothing has
-been released yet (see [Versions and releases](#versions-and-releases)).
+**Status:** decoding works (`-d`, M2). Encoding (`-e`, M3) follows, and
+nothing has been released yet (see [Versions and
+releases](#versions-and-releases)).
 
 ## Usage
 
-    silphsav --help       show help (also -h, -?)
-    silphsav --version    show version
+    silphsav -d [INPUT [OUTPUT]]   decode the save file INPUT to INI text
+    silphsav --help                show help (also -h, -?)
+    silphsav --version             show version
 
-The exit code (DOS errorlevel) is 0 on success and 1 for a missing
-operation, a bad option or an extra operand. Diagnostics go to standard
-error.
+With no `INPUT`, or when it is `-`, silphsav reads standard input; with
+no `OUTPUT`, or when it is `-`, it writes standard output. For example:
+
+    silphsav -d SILPLAST.SAV LAST.INI
+    silphsav -d <SILPHIGH.SAV >HIGH.INI
+    silphsav -d SILPLAST.SAV | more
+
+Saves are read in binary mode, so redirected input is read whole even
+when its encoded bytes include `^Z`. A save is not read from the console.
+
+silphsav reads and checks the whole input before it opens `OUTPUT`, so
+an invalid save never creates or truncates `OUTPUT`. A save is decoded
+only if it is valid: exactly 26 bytes, check bytes equal, score digits
+0-9 and shield 0-6 (`docs/INI-FORMAT.md`, "Valid saves"). `INPUT` and
+`OUTPUT` may not be the same file.
+
+The exit code (DOS errorlevel) is 0 on success and 1 on any error: a
+bad option or operand, an unreadable or invalid input, or an output that
+cannot be written. Diagnostics go to standard error, and nothing else
+does; standard output carries only the INI.
 
 ## Building
 
@@ -39,7 +59,7 @@ libc16 and Open Watcom), `dosbox-x` (for `make test`), `zip` (for
 Then:
 
     make             # build SILPHSAV.COM
-    make test        # run the DOS smoke test under DOSBox-X
+    make test        # run the DOS tests under DOSBox-X
     make dist        # build build/silphsav-VERSION.zip
     make distcheck   # build it and check its layout
     make clean       # remove build outputs (keeps the fetched toolchain)
@@ -68,8 +88,12 @@ To build against a local libc16 checkout instead (built with its own
 (override with `DOSBOX=`; set `KEEP=1` to keep the work directory). It
 writes one batch file holding every DOS-side step, runs it in a headless
 DOSBox-X, and checks each step's errorlevel and standard output on the
-host. DOS cannot redirect standard error, so diagnostics are not checked
-there. DOSBox-X does not prove the 8086/8088 instruction baseline; that
+host. DOS cannot redirect standard error, so the steps that check
+diagnostics run silphsav under `tests/ERR2OUT.EXE` (built from
+`tests/err2out.c` with libc16), which puts standard error on standard
+output. The save fixtures are made on the host by `tests/cipher.sh`, the
+format spec's cipher written in shell apart from the C code; the suite
+first checks it against the spec's test vector. DOSBox-X does not prove the 8086/8088 instruction baseline; that
 is checked separately (M4).
 
 `make distcheck` runs `tests/dist.sh` on the release ZIP: its entries
@@ -160,8 +184,8 @@ To set it:
   `0.01`.
 - **A release ZIP.** Besides the program, releases carry
   `silphsav-VERSION.zip` (`make dist`) with the program, this README,
-  `LICENSE` and `docs/SILPHEED-SAVE-FORMAT.md`, in a `silphsav-VERSION/`
-  directory. CI builds and checks it (`make distcheck`) on every PR as
+  `LICENSE`, `docs/INI-FORMAT.md` and `docs/SILPHEED-SAVE-FORMAT.md`,
+  in a `silphsav-VERSION/` directory. CI builds and checks it (`make distcheck`) on every PR as
   well.
 - **A release workflow that can recover.** hello16's `release.yml`
   treats an existing tag as a finished release, so a failure after
@@ -175,14 +199,20 @@ To set it:
 
 ## Files
 
-- `silphsav.c`: the program
+- `silphsav.c`: the command line and file handling
+- `save.c`, `save.h`: the save record: cipher, field map, validity
+- `decode.c`: writing a decoded save as INI
+- `docs/INI-FORMAT.md`: the INI format
 - `Makefile`: Open Watcom and libc16 build (`make`, `make test`,
   `make dist`, `make distcheck`, `make clean`, `make distclean`)
 - `scripts/fetch-libc16`: fetch the pinned libc16 release
 - `scripts/release`: decide on and carry out a release (run by
   `release.yml`)
 - `VERSION`: the version, compiled in and printed by `--version`
-- `tests/run.sh`: the DOS smoke test, run under DOSBox-X by `make test`
+- `tests/run.sh`: the DOS tests, run under DOSBox-X by `make test`
+- `tests/cipher.sh`: the cipher and byte-list helpers for the fixtures
+- `tests/default.ini`: the INI of the shipped save (LF line ends)
+- `tests/err2out.c`: a test helper that captures standard error
 - `tests/dist.sh`: the release ZIP layout check, run by `make distcheck`
 - `tests/release.sh`: tests of `scripts/release`, run by CI
 - `.github/workflows/ci.yml`: build, test, package and check, and test

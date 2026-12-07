@@ -38,6 +38,7 @@ $dir/LICENSE
 $dir/README.md
 $dir/SILPHSAV.COM
 $dir/docs/
+$dir/docs/INI-FORMAT.md
 $dir/docs/SILPHEED-SAVE-FORMAT.md
 EOS
 if cmp -s "$work/want" "$work/got"; then
