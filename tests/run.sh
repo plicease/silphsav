@@ -19,7 +19,10 @@
 #
 # Usage: tests/run.sh [path/to/SILPHSAV.COM [path/to/ERR2OUT.EXE]]
 # Environment: DOSBOX (default dosbox-x), KEEP=1 to keep the work
-#              directory.
+#              directory, CPUTYPE to set DOSBox-X's cputype (make
+#              test-8086 sets 8086; the default is DOSBox-X's, a 386 or
+#              later). Step 0 checks that the CPU is an 8086 exactly when
+#              CPUTYPE says so.
 
 set -u
 
@@ -63,6 +66,14 @@ check "cipher.sh decodes the test vector" [ "$(decode $VEC_CIPHER)" = "$VEC_PLAI
 cd "$work" || exit 2
 cp "$exe" SILPHSAV.COM
 cp "$err2out" ERR2OUT.EXE
+
+# CPU86.COM: exit status 1 on an 8086/8088, 0 on a later CPU. An 8086
+# always reads FLAGS bits 12-15 as 1; later CPUs in real mode read them
+# as 0 here.
+#   pushf / pop ax / and ax,0F000h / cmp ax,0F000h / mov ax,4C00h /
+#   jne +2 / mov al,1 / int 21h
+printf '\234\130\045\000\360\075\000\360\270\000\114\165\002\260\001\315\041' \
+    > CPU86.COM
 
 # crlf < LF text: the same with CR LF line ends
 crlf() { sed 's/$/\r/'; }
@@ -250,6 +261,9 @@ EOS
 
 cat > steps.bat <<'EOS'
 @echo off
+rem --- the CPU the steps run on
+cpu86
+call rc 0
 rem --- help and version
 silphsav --help >o1.txt
 call rc 1
@@ -492,9 +506,9 @@ silphsav -e e_cmt.ini o150.sav >o150.txt
 call rc 150
 EOS
 
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout -k 10 300 \
     "$DOSBOX" -defaultconf -silent -nogui -nomenu \
-    -set "cpu cycles=max" \
+    -set "cpu cycles=max" ${CPUTYPE:+-set "cpu cputype=$CPUTYPE"} \
     -c "mount c \"$work\"" -c "c:" \
     -c "steps.bat" -c "exit" >dosbox.log 2>&1
 
@@ -541,6 +555,12 @@ has() {
         not_ok "step $1: no line '$2'"
     fi
 }
+
+# the CPU: an 8086 exactly when CPUTYPE asks for one
+case ${CPUTYPE:-} in
+8086*|8088*) rc 0 1; cpu="an 8086" ;;
+*)           rc 0 0; cpu="DOSBox-X's ${CPUTYPE:-default} CPU, not an 8086" ;;
+esac
 
 # help and version
 rc 1 0
@@ -943,7 +963,7 @@ check "no temporary files left" [ -z "$(named . 'silph[0-9]+\.tmp')" ]
 
 # ------------------------------------------------------------------
 
-echo "$pass passed, $fail failed"
+echo "$pass passed, $fail failed (on $cpu)"
 if [ "$fail" -ne 0 ] || [ "${KEEP:-0}" = 1 ]; then
     echo "work directory: $work"
 else

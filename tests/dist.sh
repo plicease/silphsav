@@ -40,6 +40,7 @@ $dir/SILPHSAV.COM
 $dir/docs/
 $dir/docs/INI-FORMAT.md
 $dir/docs/SILPHEED-SAVE-FORMAT.md
+$dir/docs/TESTING.md
 EOS
 if cmp -s "$work/want" "$work/got"; then
     ok

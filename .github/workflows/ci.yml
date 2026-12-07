@@ -29,6 +29,14 @@ jobs:
       - name: Test
         run: make test
 
+      # DOSBox-X's default CPU runs 386 instructions: check the 8086
+      # baseline on its own, statically and on an emulated 8086.
+      - name: Check 8086 instructions
+        run: make check-8086
+
+      - name: Test on an emulated 8086
+        run: make test-8086
+
       - name: Package
         run: make distcheck
 

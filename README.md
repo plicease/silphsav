@@ -5,12 +5,25 @@ version 2.2, as a 16-bit DOS utility, `SILPHSAV.COM`, that runs on any
 DOS from an 8086/8088 PC up.
 
 The save format is documented in
-[`docs/SILPHEED-SAVE-FORMAT.md`](docs/SILPHEED-SAVE-FORMAT.md), and the
+[`docs/SILPHEED-SAVE-FORMAT.md`](docs/SILPHEED-SAVE-FORMAT.md), the
 editable text form silphsav writes in
-[`docs/INI-FORMAT.md`](docs/INI-FORMAT.md).
+[`docs/INI-FORMAT.md`](docs/INI-FORMAT.md), and what has been tested,
+and how, in [`docs/TESTING.md`](docs/TESTING.md).
 
-**Status:** decoding (`-d`) and encoding (`-e`) work; nothing has been
-released yet (see [Versions and releases](#versions-and-releases)).
+**Status:** decoding (`-d`) and encoding (`-e`) work and are tested
+under emulation. They have not yet been tested on real hardware, or
+with saves loaded back into the game; see [Limitations](#limitations).
+Releases are on GitHub (see [Versions and releases](#versions-and-releases)).
+
+## Supported game
+
+*Silpheed* for MS-DOS, version 2.2 (Sierra On-Line, 1989), whose save
+files are `SILPLAST.SAV` (the "last" save), `SILPHIGH.SAV` (the "high"
+save) and the shipped template `DEFAULT.SAV`, each exactly 26 bytes.
+The game reads them from its current directory. The format was worked
+out from v2.2's `S.EXE` only. Other versions of the game, and other
+platforms' releases, may store their saves differently, and are not
+supported.
 
 ## Usage
 
@@ -75,6 +88,33 @@ it only once the input is known to be good and the new file is written
 whole. Fields marked [inferred] or
 [unknown] are best left at the values of real saves.
 
+## Limitations
+
+- **Emulator-tested only.** Every release passes its tests under
+  DOSBox-X, including on its emulated 8086, and a check that its code
+  uses 8086 instructions only. It has not yet been run on real
+  hardware, and no save it wrote has yet been loaded by the game
+  ([`docs/TESTING.md`](docs/TESTING.md)).
+- **Field meanings.** Only the stage, the score, the shield's range, the
+  check bytes and the padding are verified from the game's code. The
+  other fields' names and meanings are inferred or unknown
+  ([`docs/INI-FORMAT.md`](docs/INI-FORMAT.md)). silphsav keeps their
+  values exactly, but cannot say what changing them does.
+- **Stage values.** Whether in-memory stage N means "stage N" or "N - 1
+  stages cleared" is not known. A stored stage outside 1-21 is encoded
+  with a warning; the game may not handle it.
+- **One game version.** Only Silpheed v2.2 (above).
+- **Replacing OUTPUT is not atomic.** DOS cannot rename onto an existing
+  file. If the machine stops between silphsav's two renames, the old
+  file is left as a `SILPHnnn.TMP` beside `OUTPUT`. A replaced `OUTPUT`
+  gets a new file's attributes (hidden and system are not kept).
+- **DOS versions.** silphsav uses DOS 2.0 calls, and on DOS 3 and later
+  also the call that gives a file's full name. It has been run only on
+  DOSBox-X's built-in DOS. On DOS 2, the "same file" check compares the
+  names as given.
+- **Paths.** DOS 8.3 names. `OUTPUT`'s directory part is limited to 131
+  characters.
+
 ## Building
 
 silphsav follows the conventions of
@@ -96,6 +136,8 @@ Then:
 
     make             # build SILPHSAV.COM
     make test        # run the DOS tests under DOSBox-X
+    make test-8086   # run them on DOSBox-X's emulated 8086
+    make check-8086  # check that SILPHSAV.COM uses 8086 instructions only
     make dist        # build build/silphsav-VERSION.zip
     make distcheck   # build it and check its layout
     make clean       # remove build outputs (keeps the fetched toolchain)
@@ -131,8 +173,18 @@ output. The save fixtures are made on the host by `tests/cipher.sh`, the
 format spec's cipher written in shell apart from the C code; the suite
 first checks it against the spec's test vector. A full floppy image,
 made with mtools (`mformat`, `mcopy`, `mdir`, `mtype`), tests a failed
-write. DOSBox-X does not prove the 8086/8088 instruction baseline; that
-is checked separately (M4).
+write.
+
+DOSBox-X's default CPU runs 386 instructions, so `make test` does not
+show that silphsav runs on an 8086/8088. `make check-8086` runs
+`scripts/check-8086`, which disassembles every module the link map
+names (silphsav's objects and each libc16 member linked in) with
+Open Watcom's `wdis`, and rejects any instruction an 8086 lacks. It
+then runs `tests/check-8086.sh`, the checker's own tests. `make
+test-8086` runs the whole DOS suite again with DOSBox-X emulating an
+8086, after a probe step that checks the emulated CPU really is one.
+[`docs/TESTING.md`](docs/TESTING.md) lists what is covered, and keeps
+the record of hardware and in-game testing.
 
 `make distcheck` runs `tests/dist.sh` on the release ZIP: its entries
 are exactly the expected ones (with `docs/` kept), every entry has the
@@ -215,15 +267,15 @@ To set it:
 - **No `--version` package name.** hello16 prints
   `hello (dos-hello16) VERSION`; the program and package here have the
   same name, so `silphsav --version` prints `silphsav VERSION`.
-- **`VERSION` starts at `0.00`.** hello16 starts at `0.01` and releases
-  every new version on merge. silphsav is not released until decoding and
-  encoding are done and tested (M4), so `VERSION` is `0.00` until then and
-  `release.yml` never publishes `0.00`. The first release bumps it to
+- **`VERSION` started at `0.00`.** hello16 starts at `0.01` and releases
+  every new version on merge. silphsav was not released until decoding
+  and encoding were done and tested (M4), so `VERSION` was `0.00` until
+  then, and `release.yml` never publishes `0.00`. The first release is
   `0.01`.
 - **A release ZIP.** Besides the program, releases carry
   `silphsav-VERSION.zip` (`make dist`) with the program, this README,
-  `LICENSE`, `docs/INI-FORMAT.md` and `docs/SILPHEED-SAVE-FORMAT.md`,
-  in a `silphsav-VERSION/` directory. CI builds and checks it (`make distcheck`) on every PR as
+  `LICENSE`, `docs/INI-FORMAT.md`, `docs/SILPHEED-SAVE-FORMAT.md` and
+  `docs/TESTING.md`, in a `silphsav-VERSION/` directory. CI builds and checks it (`make distcheck`) on every PR as
   well.
 - **A release workflow that can recover.** hello16's `release.yml`
   treats an existing tag as a finished release, so a failure after
@@ -234,6 +286,11 @@ To set it:
   one, and `distclean` also removes it.
 - **No `asm/`.** silphsav is C only (hello16's layout 1), so there is no
   NASM build.
+- **An 8086 check for C.** hello16 checks its NASM build with
+  `cpu 8086`; a C program has no such switch at link time, so
+  `make check-8086` checks the disassembly of everything linked
+  (libc16's rule for its own members), and `make test-8086` runs the
+  tests on an emulated 8086.
 
 ## Files
 
@@ -242,9 +299,13 @@ To set it:
 - `decode.c`: writing a decoded save as INI
 - `encode.c`: reading an INI into a decoded save
 - `docs/INI-FORMAT.md`: the INI format
+- `docs/TESTING.md`: what is tested and how; the hardware and game
+  testing record
 - `Makefile`: Open Watcom and libc16 build (`make`, `make test`,
-  `make dist`, `make distcheck`, `make clean`, `make distclean`)
+  `make test-8086`, `make check-8086`, `make dist`, `make distcheck`,
+  `make clean`, `make distclean`)
 - `scripts/fetch-libc16`: fetch the pinned libc16 release
+- `scripts/check-8086`: reject linked code that needs more than an 8086
 - `scripts/release`: decide on and carry out a release (run by
   `release.yml`)
 - `VERSION`: the version, compiled in and printed by `--version`
@@ -253,6 +314,8 @@ To set it:
 - `tests/default.ini`: the INI of the shipped save (LF line ends)
 - `tests/err2out.c`: a test helper that captures standard error
 - `tests/dist.sh`: the release ZIP layout check, run by `make distcheck`
+- `tests/check-8086.sh`, `tests/cpu186.asm`, `tests/cpu8086.asm`: tests
+  of `scripts/check-8086`, run by `make check-8086`
 - `tests/release.sh`: tests of `scripts/release`, run by CI
 - `.github/workflows/ci.yml`: build, test, package and check, and test
   the release script, on PRs and pushes to `main`
