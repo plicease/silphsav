@@ -52,8 +52,15 @@ unsigned save_loaded_stage(unsigned stored);
 unsigned long save_score(const unsigned char *p);
 
 /*
+ * The size of a buffer for the messages that save_check builds. The
+ * longest it can build, for check bytes of three digits each, is 95
+ * characters and the NUL (tests/run.sh checks one).
+ */
+#define MSG_SIZE     160
+
+/*
  * Checks a decoded record. Returns NULL if it is a valid save, or else
- * a message, written into MSG (at least 80 bytes).
+ * a message, written into MSG, of MSG_SIZE bytes.
  */
 const char *save_check(const unsigned char *p, char *msg);
 

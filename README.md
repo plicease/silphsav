@@ -35,6 +35,16 @@ only if it is valid: exactly 26 bytes, check bytes equal, score digits
 0-9 and shield 0-6 (`docs/INI-FORMAT.md`, "Valid saves"). `INPUT` and
 `OUTPUT` may not be the same file.
 
+`OUTPUT` is written whole or not at all. silphsav writes a new file
+beside it, `SILPHnnn.TMP` (the first such name not in use), and only once
+that is written and closed does it put it in place of `OUTPUT`: an
+existing `OUTPUT` is renamed to another `SILPHnnn.TMP`, the new file is
+renamed to `OUTPUT`, and the old file is removed. If a write fails (a
+full disk, say), an existing `OUTPUT` is left as it was. A read-only
+`OUTPUT` is not replaced. A device such as `NUL` or `PRN` is written
+directly. Redirection with `>` is the shell's, not silphsav's: the shell
+truncates the file before silphsav runs.
+
 The exit code (DOS errorlevel) is 0 on success and 1 on any error: a
 bad option or operand, an unreadable or invalid input, or an output that
 cannot be written. Diagnostics go to standard error, and nothing else
@@ -51,10 +61,11 @@ Linux-hosted Open Watcom toolchain and linked with
 or headers), for the small model and the 8086 instruction set (`-0`).
 
 Requirements: GNU make, `curl`, `unzip`, `sha256sum` and `xz` (to fetch
-libc16 and Open Watcom), `dosbox-x` (for `make test`), `zip` (for
-`make dist`) and `jq` (for `tests/release.sh`). On Debian or Ubuntu:
+libc16 and Open Watcom), `dosbox-x` and mtools (for `make test`), `zip`
+(for `make dist`) and `jq` (for `tests/release.sh`). On Debian or
+Ubuntu:
 
-    sudo apt-get install make curl unzip xz-utils coreutils dosbox-x zip jq
+    sudo apt-get install make curl unzip xz-utils coreutils dosbox-x mtools zip jq
 
 Then:
 
@@ -93,7 +104,9 @@ diagnostics run silphsav under `tests/ERR2OUT.EXE` (built from
 `tests/err2out.c` with libc16), which puts standard error on standard
 output. The save fixtures are made on the host by `tests/cipher.sh`, the
 format spec's cipher written in shell apart from the C code; the suite
-first checks it against the spec's test vector. DOSBox-X does not prove the 8086/8088 instruction baseline; that
+first checks it against the spec's test vector. A full floppy image,
+made with mtools (`mformat`, `mcopy`, `mdir`, `mtype`), tests a failed
+write. DOSBox-X does not prove the 8086/8088 instruction baseline; that
 is checked separately (M4).
 
 `make distcheck` runs `tests/dist.sh` on the release ZIP: its entries

@@ -18,6 +18,9 @@
 #include <fcntl.h>
 #include <io.h>
 #include <dos.h>
+#include <sys/stat.h>
+
+#include <libc16.h>
 
 #include "save.h"
 
@@ -75,8 +78,8 @@ static void usage(FILE *fp)
         "\n"
         "With no INPUT, or when INPUT is -, read standard input. With no\n"
         "OUTPUT, or when OUTPUT is -, write standard output. OUTPUT is not\n"
-        "opened unless INPUT is valid. Exit status is 0 on success and 1 on\n"
-        "any error.\n", fp);
+        "changed unless INPUT is valid and the new file is written whole.\n"
+        "Exit status is 0 on success and 1 on any error.\n", fp);
 }
 
 /* The name to show in messages for the operand PATH (null: standard). */
@@ -164,38 +167,172 @@ static long read_input(const char *path, unsigned char *buf, unsigned size)
     return total;
 }
 
+/* Writes LEN bytes of DATA to the open handle FD. Returns 0 or -1. */
+static int write_all(int fd, const void *data, unsigned len)
+{
+    return write(fd, data, len) == (int)len ? 0 : -1;
+}
+
+/*
+ * Makes NAME, of at least PATH_SIZE bytes, the name of a file in PATH's
+ * directory: SILPHnnn.TMP, nnn being N. Returns 0, or -1 if the name
+ * would be too long.
+ */
+#define PATH_SIZE 144
+
+static int sibling(const char *path, unsigned n, char *name)
+{
+    const char *s, *base = path;
+    char num[5];
+
+    for (s = path; *s; s++)
+        if (*s == '\\' || *s == '/' || *s == ':')
+            base = s + 1;
+    if ((unsigned)(base - path) + 13 > PATH_SIZE)
+        return -1;
+    memcpy(name, path, (unsigned)(base - path));
+    name[base - path] = '\0';
+    libc16_ultoa(1000 + n, num, 10);    /* "1nnn": three digits */
+    strcat(name, "SILPH");
+    strcat(name, num + 1);
+    strcat(name, ".TMP");
+    return 0;
+}
+
+/*
+ * Writes LEN bytes of DATA to standard output, in binary mode. Returns
+ * 0, or -1 after writing a message.
+ */
+static int write_stdout(const void *data, unsigned len)
+{
+    int bad;
+
+    fflush(stdout);
+    setmode(fileno(stdout), O_BINARY);
+    bad = fwrite(data, 1, len, stdout) != len;
+    bad |= fflush(stdout) != 0;
+    if (bad) {
+        error(shown(0, 1), "write error", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 /*
  * Writes LEN bytes of DATA to PATH (null: standard output), in binary
- * mode. Returns 0, or -1 after writing a message; a file that could
- * not be written whole is removed.
+ * mode. Returns 0, or -1 after writing a message.
+ *
+ * A file is written whole or not at all, and an existing file is kept
+ * unless the new one was written. The data goes to a new file beside
+ * PATH, SILPHnnn.TMP. Only when that is written and closed is an
+ * existing PATH renamed to another such name, the new file renamed to
+ * PATH, and the old one removed; if the second rename fails, the first
+ * is undone. (DOS cannot rename onto an existing file, so there is no
+ * single step that replaces one.) A device, such as NUL or PRN, is
+ * written directly.
  */
 static int write_output(const char *path, const void *data, unsigned len)
 {
-    FILE *fp;
-    int bad;
+    char tmp[PATH_SIZE], old[PATH_SIZE];
+    unsigned attr, n;
+    int fd, bad, exists = 0;
 
-    if (path) {
-        fp = fopen(path, "wb");
-        if (!fp) {
+    if (!path)
+        return write_stdout(data, len);
+
+    fd = open(path, O_RDONLY | O_BINARY);
+    if (fd >= 0) {
+        int device = isatty(fd);
+
+        close(fd);
+        if (device) {
+            fd = open(path, O_WRONLY | O_BINARY);
+            if (fd < 0) {
+                error(path, "cannot create", strerror(errno));
+                return -1;
+            }
+            bad = write_all(fd, data, len);
+            bad |= close(fd);
+            if (bad) {
+                error(path, "write error", strerror(errno));
+                return -1;
+            }
+            return 0;
+        }
+        exists = 1;
+    }
+    if (_dos_getfileattr(path, &attr) == 0 &&
+        (attr & (_A_RDONLY | _A_SUBDIR | _A_VOLID))) {
+        error(path, "cannot create", strerror(EACCES));
+        return -1;
+    }
+
+    /* The new file */
+    for (n = 0; ; n++) {
+        if (n == 1000 || sibling(path, n, tmp) != 0) {
+            error(path, "cannot create", "no name for a temporary file");
+            return -1;
+        }
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_BINARY,
+                  S_IREAD | S_IWRITE);
+        if (fd >= 0)
+            break;
+        if (errno != EEXIST) {
             error(path, "cannot create", strerror(errno));
             return -1;
         }
-    } else {
-        fp = stdout;
-        fflush(stdout);
-        setmode(fileno(stdout), O_BINARY);
+    }
+    bad = write_all(fd, data, len);
+    bad |= close(fd);
+    if (bad) {
+        error(path, "write error", strerror(errno));
+        remove(tmp);
+        return -1;
     }
 
-    bad = fwrite(data, 1, len, fp) != len;
-    if (path)
-        bad |= fclose(fp) != 0;
-    else
-        bad |= fflush(fp) != 0;
-    if (bad) {
-        error(shown(path, 1), "write error", strerror(errno));
-        if (path)
-            remove(path);
+    if (!exists) {
+        if (rename(tmp, path) != 0) {
+            error(path, "cannot create", strerror(errno));
+            remove(tmp);
+            return -1;
+        }
+        return 0;
+    }
+
+    /* Replace the old file, keeping it until the new one is in place. */
+    for (n = 0; ; n++) {
+        if (n == 1000 || sibling(path, n, old) != 0) {
+            error(path, "cannot replace", "no name for a temporary file");
+            remove(tmp);
+            return -1;
+        }
+        if (rename(path, old) == 0)
+            break;
+        if (errno != EACCES) {      /* EACCES: OLD exists; try another */
+            error(path, "cannot replace", strerror(errno));
+            remove(tmp);
+            return -1;
+        }
+    }
+    if (rename(tmp, path) != 0) {
+        error(path, "cannot replace", strerror(errno));
+        if (rename(old, path) == 0) {
+            remove(tmp);
+        } else {
+            fputs(progname, stderr);
+            fputs(": the old file is kept as ", stderr);
+            fputs(old, stderr);
+            fputs(" and the new one as ", stderr);
+            fputs(tmp, stderr);
+            fputs("\n", stderr);
+        }
         return -1;
+    }
+    if (remove(old) != 0) {
+        fputs(progname, stderr);
+        fputs(": warning: cannot remove the old file, now ", stderr);
+        fputs(old, stderr);
+        fputs("\n", stderr);
     }
     return 0;
 }
@@ -205,7 +342,7 @@ static int decode(const char *in, const char *out)
     unsigned char cipher[SAVE_SIZE], plain[SAVE_SIZE];
     static char ini[INI_MAX];
     struct text t;
-    char msg[80];
+    char msg[MSG_SIZE];
     const char *bad;
     long n;
 

@@ -15,6 +15,8 @@
 # To add a test: add a step to steps.bat (command, then "call rc N")
 # and the matching rc/expect/check lines below.
 #
+# Needs mtools for the full-disk test's floppy image.
+#
 # Usage: tests/run.sh [path/to/SILPHSAV.COM [path/to/ERR2OUT.EXE]]
 # Environment: DOSBOX (default dosbox-x), KEEP=1 to keep the work
 #              directory.
@@ -27,6 +29,7 @@ err2out=${2:-$top/tests/ERR2OUT.EXE}
 DOSBOX=${DOSBOX:-dosbox-x}
 
 command -v "$DOSBOX" >/dev/null || { echo "$DOSBOX not found" >&2; exit 2; }
+command -v mformat >/dev/null || { echo "mtools not found" >&2; exit 2; }
 [ -f "$exe" ] || { echo "$exe not found" >&2; exit 2; }
 [ -f "$err2out" ] || { echo "$err2out not found" >&2; exit 2; }
 
@@ -96,6 +99,29 @@ bin $(encode $(set_byte "$VEC_PLAIN" 18 07)) > badshld.sav
 
 printf 'keep\r\n' > keep.ini
 cp v.sav same.sav
+
+# The longest message save_check builds: three-digit check bytes
+bin $(encode $(set_byte "$VEC_PLAIN" 0 ff 4 fe 20 fd)) > badchk3.sav
+
+# Existing OUTPUT files, to be replaced or kept, and names silphsav must
+# not use for its temporary files
+printf 'old\r\n' > repl.ini
+mkdir sub
+printf 'tmp0' > sub/SILPH000.TMP
+printf 'tmp1' > sub/SILPH001.TMP
+printf 'old\r\n' > sub/repl.ini
+printf 'old\r\n' > ro.ini
+
+# A full floppy disk holding keep.ini: a file can be created on it, but
+# nothing written to one
+mformat -C -f 360 -i full.img :: || exit 2
+mcopy -i full.img keep.ini ::KEEP.INI || exit 2
+free=$(mdir -i full.img :: | sed -n 's/ bytes free$//p' | tr -dc 0-9)
+head -c "${free:?}" /dev/zero > fill.bin
+mcopy -i full.img fill.bin ::FILL.BIN || exit 2
+rm fill.bin
+[ "$(mdir -i full.img :: | sed -n 's/ bytes free$//p' | tr -dc 0-9)" = 0 ] ||
+    exit 2
 
 cat > rc.bat <<'EOS'
 @echo off
@@ -193,6 +219,28 @@ call rc 44
 rem --- a save is not read from the console
 err2out silphsav.com -d >o45.txt
 call rc 45
+rem --- the longest check-byte message
+err2out silphsav.com -d badchk3.sav >o140.txt
+call rc 140
+rem --- OUTPUT is replaced only once the new file is written
+silphsav -d v.sav repl.ini >o141.txt
+call rc 141
+silphsav -d v.sav sub\repl.ini >o142.txt
+call rc 142
+attrib +r ro.ini
+err2out silphsav.com -d v.sav ro.ini >o143.txt
+call rc 143
+attrib -r ro.ini
+err2out silphsav.com -d v.sav sub >o144.txt
+call rc 144
+silphsav -d v.sav nul >o145.txt
+call rc 145
+imgmount a full.img -t floppy >nul
+err2out silphsav.com -d v.sav a:keep.ini >o146.txt
+call rc 146
+err2out silphsav.com -d v.sav a:new.ini >o147.txt
+call rc 147
+imgmount -u a >nul
 EOS
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 300 \
@@ -401,6 +449,53 @@ same "steps 43-44: INPUT unchanged" same.sav v.sav
 # console
 rc 45 1
 check "step 45: console refused" grep -q 'refusing to read a save file from the console' O45.TXT
+
+# the longest message save_check builds (95 characters), whole
+rc 140 1
+expect 140 <<'EOS'
+silphsav: badchk3.sav: check bytes differ (byte 0 = 255, byte 4 = 254, byte 20 = 253); the game would ignore this file
+EOS
+
+# files in directory DIR whose names match the extended regexp RE, any case
+named() { ls "$1" | grep -iEx "$2"; }
+
+# replacing an existing OUTPUT: the new file in its place, the old one
+# and the temporary file gone, other files untouched
+rc 141 0
+expect 141 < /dev/null
+check "step 141: one repl.ini" [ "$(named . 'repl\.ini' | wc -l)" -eq 1 ]
+same "step 141: replaced" "$(named . 'repl\.ini')" default.crl
+rc 142 0
+expect 142 < /dev/null
+check "step 142: files in sub" [ "$(ls sub | wc -l)" -eq 3 ]
+same "step 142: replaced" "sub/$(named sub 'repl\.ini')" default.crl
+check "step 142: SILPH000.TMP kept" [ "$(cat sub/SILPH000.TMP)" = tmp0 ]
+check "step 142: SILPH001.TMP kept" [ "$(cat sub/SILPH001.TMP)" = tmp1 ]
+
+# OUTPUT that cannot be written: read-only, a directory
+rc 143 1
+check "step 143: message" grep -q '^silphsav: ro\.ini: cannot create: ' O143.TXT
+check "step 143: OUTPUT not changed" [ "$(cat ro.ini)" = "$(printf 'old\r')" ]
+rc 144 1
+check "step 144: message" grep -q '^silphsav: sub: cannot create: ' O144.TXT
+
+# a device is written directly
+rc 145 0
+expect 145 < /dev/null
+check "step 145: no file NUL" [ -z "$(named . 'nul(\..*)?')" ]
+
+# a full disk: the write fails, and the old file is kept, no new or
+# temporary file left
+rc 146 1
+check "step 146: message" grep -q '^silphsav: a:keep\.ini: write error: ' O146.TXT
+check "step 146: OUTPUT not changed" \
+    [ "$(mtype -i full.img ::KEEP.INI)" = "$(printf 'keep\r')" ]
+rc 147 1
+check "step 147: message" grep -q '^silphsav: a:new\.ini: write error: ' O147.TXT
+check "steps 146-147: no other files on the disk" \
+    [ "$(mdir -b -i full.img :: | sort | tr '\n' ' ')" = '::/FILL.BIN ::/KEEP.INI ' ]
+
+check "no temporary files left" [ -z "$(named . 'silph[0-9]+\.tmp')" ]
 
 # ------------------------------------------------------------------
 
