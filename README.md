@@ -31,16 +31,17 @@ Linux-hosted Open Watcom toolchain and linked with
 or headers), for the small model and the 8086 instruction set (`-0`).
 
 Requirements: GNU make, `curl`, `unzip`, `sha256sum` and `xz` (to fetch
-libc16 and Open Watcom), `dosbox-x` (for `make test`) and `zip` (for
-`make dist`). On Debian or Ubuntu:
+libc16 and Open Watcom), `dosbox-x` (for `make test`), `zip` (for
+`make dist`) and `jq` (for `tests/release.sh`). On Debian or Ubuntu:
 
-    sudo apt-get install make curl unzip xz-utils coreutils dosbox-x zip
+    sudo apt-get install make curl unzip xz-utils coreutils dosbox-x zip jq
 
 Then:
 
     make             # build SILPHSAV.COM
     make test        # run the DOS smoke test under DOSBox-X
     make dist        # build build/silphsav-VERSION.zip
+    make distcheck   # build it and check its layout
     make clean       # remove build outputs (keeps the fetched toolchain)
     make distclean   # also remove build/
 
@@ -71,6 +72,14 @@ host. DOS cannot redirect standard error, so diagnostics are not checked
 there. DOSBox-X does not prove the 8086/8088 instruction baseline; that
 is checked separately (M4).
 
+`make distcheck` runs `tests/dist.sh` on the release ZIP: its entries
+are exactly the expected ones (with `docs/` kept), every entry has the
+fixed time, every relative link in the packaged `README.md` resolves
+inside the ZIP, and the packaged program is the one built.
+
+`tests/release.sh` tests `scripts/release`'s decisions against stub
+`git` and `gh` (no network); see below.
+
 ### Reproducibility
 
 CI and releases build only from the pinned, checksummed libc16 release
@@ -85,10 +94,29 @@ The version is the one line in `VERSION`; the `Makefile` compiles it in,
 Versions are MS-DOS style: `0.01`, `0.02`, ... `1.00`, `1.01`.
 
 `.github/workflows/release.yml` runs on every push to `main` (always a PR
-merge). If `VERSION` names a version with no `v<VERSION>` tag yet, it
-builds, tests and packages, tags the merge commit, and publishes a GitHub
-release with `SILPHSAV.COM` and `silphsav-VERSION.zip` attached. To
-release, bump `VERSION` in the PR. Releases are independent GitHub
+merge). To release, bump `VERSION` in the PR. `VERSION` `0.00` is never
+released.
+
+A release of a version is complete when the tag `v<VERSION>`, a
+published GitHub release for it, and both assets (`SILPHSAV.COM` and
+`silphsav-VERSION.zip`) all exist. `scripts/release plan` checks each of
+them; if the release is complete it does nothing (as when `VERSION` is
+unchanged). Otherwise the workflow builds, tests and packages the commit
+to release (the merge commit for a new version, or the tagged commit if
+the tag already exists) and `scripts/release publish` adds only what is
+missing: the tag, then the release, then each missing asset. It never
+moves a tag or replaces an uploaded asset. A failed lookup (network,
+authentication, rate limit) fails the run instead of counting as
+"missing".
+
+**Recovering from a failed release.** Re-run the failed workflow run
+(Actions, "Re-run failed jobs"), or run the release workflow by hand
+(`gh workflow run release.yml`) while `main`'s `VERSION` is still that
+version: it carries on from where the failure stopped. The script stops
+and asks for a person when it finds something it should not fix by
+itself: a draft release or more than one release for the version, an
+asset that did not finish uploading (delete it from the release), or a
+tag at a commit other than the one being released. Releases are independent GitHub
 releases of this repository only; silphsav is not registered with or
 published through dist16.
 
@@ -132,7 +160,14 @@ To set it:
   `0.01`.
 - **A release ZIP.** Besides the program, releases carry
   `silphsav-VERSION.zip` (`make dist`) with the program, this README,
-  `LICENSE` and the format spec. CI builds it on every PR as well.
+  `LICENSE` and `docs/SILPHEED-SAVE-FORMAT.md`, in a `silphsav-VERSION/`
+  directory. CI builds and checks it (`make distcheck`) on every PR as
+  well.
+- **A release workflow that can recover.** hello16's `release.yml`
+  treats an existing tag as a finished release, so a failure after
+  tagging is never retried (gr-dos/hello16#5). Here `scripts/release`
+  checks the tag, the release and its assets, and adds what is missing.
+  The workflow can also be run by hand (`workflow_dispatch`).
 - **`make distclean`.** hello16's `clean` keeps `build/`; so does this
   one, and `distclean` also removes it.
 - **No `asm/`.** silphsav is C only (hello16's layout 1), so there is no
@@ -142,13 +177,18 @@ To set it:
 
 - `silphsav.c`: the program
 - `Makefile`: Open Watcom and libc16 build (`make`, `make test`,
-  `make dist`, `make clean`, `make distclean`)
+  `make dist`, `make distcheck`, `make clean`, `make distclean`)
 - `scripts/fetch-libc16`: fetch the pinned libc16 release
+- `scripts/release`: decide on and carry out a release (run by
+  `release.yml`)
 - `VERSION`: the version, compiled in and printed by `--version`
 - `tests/run.sh`: the DOS smoke test, run under DOSBox-X by `make test`
-- `.github/workflows/ci.yml`: build, test and package on PRs and pushes
-  to `main`
-- `.github/workflows/release.yml`: tag and release when `VERSION` changes
+- `tests/dist.sh`: the release ZIP layout check, run by `make distcheck`
+- `tests/release.sh`: tests of `scripts/release`, run by CI
+- `.github/workflows/ci.yml`: build, test, package and check, and test
+  the release script, on PRs and pushes to `main`
+- `.github/workflows/release.yml`: tag and release when `VERSION` names a
+  version without a complete release
 - `docs/SILPHEED-SAVE-FORMAT.md`: the Silpheed save file format
 
 ## License

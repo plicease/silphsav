@@ -30,4 +30,7 @@ jobs:
         run: make test
 
       - name: Package
-        run: make dist
+        run: make distcheck
+
+      - name: Test the release script
+        run: sh tests/release.sh

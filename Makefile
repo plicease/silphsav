@@ -4,6 +4,7 @@
 #   make LIBC16_ROOT=../libc16   use a libc16 checkout built with its make
 #   make test                    run the DOS tests under DOSBox-X
 #   make dist                    build the release ZIP in build/
+#   make distcheck               build it and check its layout
 #   make clean                   remove build outputs (keeps build/)
 #   make distclean               also remove build/ (libc16, Watcom, ZIP)
 #
@@ -58,18 +59,22 @@ $(TOOLS_ENV): $(LIBC16)
 test: $(PROG)
 	sh tests/run.sh $(CURDIR)/$(PROG)
 
-# The release ZIP: SILPHSAV.COM and its documentation in one directory.
-# File times are fixed and entries sorted, so the same inputs give the
-# same bytes.
+# The release ZIP: SILPHSAV.COM and its documentation in one directory,
+# keeping their paths (docs/ stays docs/, so README.md's links work).
+# The times of every file and directory are fixed and entries sorted, so
+# the same inputs give the same bytes. distcheck checks the layout.
 dist: $(DIST_ZIP)
 
-$(DIST_ZIP): $(DIST_FILES) VERSION
+$(DIST_ZIP): $(DIST_FILES) VERSION Makefile
 	rm -rf build/$(DIST) $@
 	mkdir -p build/$(DIST)
-	cp $(DIST_FILES) build/$(DIST)/
-	touch -d 1980-01-01T00:00:00Z build/$(DIST) build/$(DIST)/*
+	tar cf - $(DIST_FILES) | tar xf - -C build/$(DIST)
+	find build/$(DIST) -exec touch -d 1980-01-01T00:00:00Z {} +
 	cd build && TZ=UTC find $(DIST) | LC_ALL=C sort | \
 	  TZ=UTC zip -q -X -@ $(DIST).zip
+
+distcheck: $(DIST_ZIP)
+	sh tests/dist.sh $(DIST_ZIP) $(PROG)
 
 clean:
 	rm -f *.o *.obj *.err *.map $(PROG)
@@ -78,4 +83,4 @@ clean:
 distclean: clean
 	rm -rf build
 
-.PHONY: test dist clean distclean
+.PHONY: test dist distcheck clean distclean
