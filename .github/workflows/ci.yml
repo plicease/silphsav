@@ -18,10 +18,10 @@ jobs:
           path: build/tools
           key: libc16-tools-ubuntu-24.04-${{ hashFiles('scripts/fetch-libc16') }}
 
-      - name: Install DOSBox-X
+      - name: Install DOSBox-X, mtools and zip
         run: |
           sudo apt-get update
-          sudo apt-get install -y dosbox-x zip
+          sudo apt-get install -y dosbox-x mtools zip
 
       - name: Build
         run: make
